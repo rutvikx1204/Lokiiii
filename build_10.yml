@@ -1,0 +1,1087 @@
+# =====================================================================
+#  LOKI LAUNCHER - single-file build (sab kuch isi ek file me)
+#  Is file ko repo me is path par rakho:  .github/workflows/build.yml
+#  Commit ke baad: Actions tab -> "Build Loki" -> APK download
+#  (Releases ya Artifacts se)
+# =====================================================================
+name: Build Loki
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept Android licenses (SDK already on runner)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.5"
+
+      - name: Generate project files
+        run: |
+          set -e
+          P=launcher
+          mkdir -p $P/app/src/main/java/com/lokitl/launcher $P/app/src/main/res/values $P/app/src/main/res/drawable
+
+          cat > $P/settings.gradle <<'HLEOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'HoneyLauncher'
+          include ':app'
+          HLEOF
+
+          cat > $P/build.gradle <<'HLEOF'
+          plugins { id 'com.android.application' version '8.2.2' apply false }
+          HLEOF
+
+          cat > $P/gradle.properties <<'HLEOF'
+          org.gradle.jvmargs=-Xmx3g
+          android.nonTransitiveRClass=true
+          HLEOF
+
+          cat > $P/app/build.gradle <<'HLEOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.lokitl.launcher'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.lokitl.launcher'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              signingConfigs {
+                  debug {
+                      storeFile file('debug.keystore')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          HLEOF
+
+          cat > $P/app/src/main/AndroidManifest.xml <<'HLEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+              <application
+                  android:label="Loki"
+                  android:icon="@drawable/ic_launcher"
+                  android:theme="@style/AppTheme"
+                  android:allowBackup="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:stateNotNeeded="true"
+                      android:screenOrientation="portrait"
+                      android:windowSoftInputMode="adjustPan"
+                      android:configChanges="orientation|screenSize|keyboardHidden|uiMode|density">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.HOME" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          HLEOF
+
+          cat > $P/app/src/main/res/values/styles.xml <<'HLEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+                  <item name="android:windowBackground">@android:color/black</item>
+              </style>
+          </resources>
+          HLEOF
+
+          cat > $P/app/src/main/res/drawable/ic_launcher.xml <<'HLEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#0B1F1E" android:pathData="M0,0h108v108h-108z" />
+              <path android:fillColor="#3DFFA8" android:pathData="M30,70 C22,50 30,30 40,20 C40,36 48,48 54,56 C60,48 68,36 68,20 C78,30 86,50 78,70 C70,62 62,60 54,66 C46,60 38,62 30,70Z" />
+          </vector>
+          HLEOF
+
+          cat > $P/app/src/main/java/com/lokitl/launcher/MainActivity.java <<'HLEOF'
+          package com.lokitl.launcher;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.BlurMaskFilter;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.ColorFilter;
+          import android.graphics.Paint;
+          import android.graphics.Path;
+          import android.graphics.PathMeasure;
+          import android.graphics.PixelFormat;
+          import android.graphics.RadialGradient;
+          import android.graphics.Rect;
+          import android.graphics.RectF;
+          import android.graphics.Shader;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.BitmapDrawable;
+          import android.graphics.drawable.Drawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.BatteryManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.SystemClock;
+          import android.provider.Settings;
+          import android.text.Editable;
+          import android.text.TextUtils;
+          import android.text.TextWatcher;
+          import android.view.GestureDetector;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.animation.DecelerateInterpolator;
+          import android.view.inputmethod.EditorInfo;
+          import android.view.inputmethod.InputMethodManager;
+          import android.widget.EditText;
+          import android.widget.FrameLayout;
+          import android.widget.HorizontalScrollView;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Calendar;
+          import java.util.Collections;
+          import java.util.Date;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.Random;
+
+          /** Honey Launcher - neomorphism + Loki time-line. Everything is in this one file. */
+          public class MainActivity extends Activity {
+              static final int RQ_ICON = 1, RQ_WALL = 2;
+              static final int[][] TH = {
+                  {0xFF0B1F1E, 0xFF153130, 0xFF040E0D, 0xFF3DFFA8, 0xFF6EA8FF, 0xFFDFFFF5, 0xFF79B9A8},
+                  {0xFF1B2340, 0xFF27325E, 0xFF0F1428, 0xFF6EA8FF, 0xFFC46BFF, 0xFFE8ECFF, 0xFF8A96C8},
+                  {0xFF3B2F14, 0xFF4D3D1A, 0xFF231A08, 0xFFFFC83D, 0xFFFF8A3D, 0xFFFFF3D6, 0xFFC9B27A}};
+              static final String[] THN = {"Green (Loki)", "Blue", "Gold (TVA)"};
+
+              interface Cb { void run(String s); }
+              static class App { String pkg, cls, def; Drawable base; }
+
+              SharedPreferences sp;
+              PackageManager pm;
+              List<App> apps = new ArrayList<>();
+              FrameLayout root, drawer;
+              LinearLayout home;
+              TimelineView tl;
+              ScrollView listScroll;
+              LinearLayout rail;
+              EditText sr;
+              List<App> shown = new ArrayList<>();
+              TextView clockT, clockD, clockB, greet;
+              RingView ring;
+              float den;
+              int BG, HI, LO, AC, TX, SUB;
+              boolean open = false;
+              String pending;
+              GestureDetector gd;
+              Handler hd = new Handler(Looper.getMainLooper());
+
+              // ---------------------------------------------------------------- lifecycle
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  sp = getSharedPreferences("honey", MODE_PRIVATE);
+                  pm = getPackageManager();
+                  den = getResources().getDisplayMetrics().density;
+                  getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+                  if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
+                  gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+                      @Override public boolean onFling(MotionEvent a, MotionEvent b2, float vx, float vy) {
+                          if (a == null || b2 == null) return false;
+                          float dy = b2.getY() - a.getY(), dx = b2.getX() - a.getX();
+                          if (!open && dy < -dp(70) && Math.abs(dx) < Math.abs(dy) * .8f) openDrawer();
+                          else if (open && dy > dp(90) && listScroll.getScrollY() < 5 && Math.abs(dx) < dy * .8f) closeDrawer();
+                          return false;
+                      }
+                  });
+                  loadApps();
+                  buildUI();
+              }
+
+              @Override public boolean dispatchTouchEvent(MotionEvent e) { gd.onTouchEvent(e); return super.dispatchTouchEvent(e); }
+              @Override public void onBackPressed() { if (open) closeDrawer(); }
+              @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (open) closeDrawer(); }
+              @Override protected void onPause() { super.onPause(); if (tl != null) tl.paused = true; }
+              @Override protected void onResume() {
+                  super.onResume();
+                  int c = apps.size(); loadApps();
+                  if (apps.size() != c) buildUI();
+                  else if (tl != null && !open) tl.resume();
+              }
+
+              // ---------------------------------------------------------------- data
+              int dp(float v) { return (int) (v * den + .5f); }
+
+              void loadApps() {
+                  apps.clear();
+                  Intent i = new Intent(Intent.ACTION_MAIN, null);
+                  i.addCategory(Intent.CATEGORY_LAUNCHER);
+                  for (ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+                      if (r.activityInfo.packageName.equals(getPackageName())) continue;
+                      App a = new App();
+                      a.pkg = r.activityInfo.packageName; a.cls = r.activityInfo.name;
+                      a.def = String.valueOf(r.loadLabel(pm)); a.base = r.loadIcon(pm);
+                      apps.add(a);
+                  }
+                  Collections.sort(apps, (x, y) -> label(x).compareToIgnoreCase(label(y)));
+              }
+
+              String label(App a) { return sp.getString("l_" + a.pkg, a.def); }
+
+              Drawable icon(App a) {
+                  File f = new File(getFilesDir(), "i_" + a.pkg + ".png");
+                  if (f.exists()) {
+                      Bitmap b = BitmapFactory.decodeFile(f.getPath());
+                      if (b != null) return new BitmapDrawable(getResources(), b);
+                  }
+                  return a.base;
+              }
+
+              App find(String pkg) { for (App a : apps) if (a.pkg.equals(pkg)) return a; return null; }
+
+              List<String> dock() {
+                  String s = sp.getString("dock", null);
+                  List<String> d = new ArrayList<>();
+                  if (s == null) {
+                      String[] pref = {"com.google.android.youtube", "com.whatsapp", "com.google.android.dialer",
+                          "com.instagram.android", "com.google.android.googlequicksearchbox", "com.google.android.apps.photos",
+                          "com.google.android.apps.nbu.paisa.user", "com.android.chrome", "com.google.android.gm", "com.anthropic.claude"};
+                      for (String p : pref) if (find(p) != null) d.add(p);
+                      for (App a : apps) { if (d.size() >= 14) break; if (!d.contains(a.pkg)) d.add(a.pkg); }
+                  } else {
+                      for (String p : s.split(",")) if (!p.isEmpty() && find(p) != null) d.add(p);
+                  }
+                  return d;
+              }
+
+              void saveDock(List<String> d) { sp.edit().putString("dock", TextUtils.join(",", d)).apply(); }
+
+              void launch(App a) {
+                  Intent i = new Intent(Intent.ACTION_MAIN);
+                  i.addCategory(Intent.CATEGORY_LAUNCHER);
+                  i.setComponent(new ComponentName(a.pkg, a.cls));
+                  i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                  try { startActivity(i); } catch (Exception e) { Toast.makeText(this, "Cannot open", Toast.LENGTH_SHORT).show(); }
+                  if (open) closeDrawer();
+              }
+
+              // ---------------------------------------------------------------- neomorphism
+              static final java.util.HashMap<String, Bitmap> CACHE = new java.util.HashMap<>();
+
+              /** Neomorphic background. Shadows are rendered ONCE into a shared bitmap cache, so scrolling stays smooth. */
+              static class NeoBg extends Drawable {
+                  final int bg, hi, lo; final float r, m, d, b;
+                  boolean inset;
+                  Bitmap cn, ci; int cw, ch;
+                  NeoBg(int bg, int hi, int lo, float r, float m, float d) {
+                      this.bg = bg; this.hi = hi; this.lo = lo; this.r = r; this.m = m; this.d = d; this.b = d * 1.7f;
+                  }
+                  Bitmap bmp(int w, int h, boolean ins) {
+                      String k = w + "x" + h + "_" + (int) r + "_" + (int) m + "_" + (int) d + "_" + bg + "_" + hi + "_" + ins;
+                      Bitmap bm = CACHE.get(k);
+                      if (bm == null) {
+                          bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                          render(new Canvas(bm), w, h, ins);
+                          if (CACHE.size() > 160) CACHE.clear();
+                          CACHE.put(k, bm);
+                      }
+                      return bm;
+                  }
+                  @Override public void draw(Canvas c) {
+                      Rect bd = getBounds();
+                      int w = bd.width(), h = bd.height();
+                      if (w <= 0 || h <= 0) return;
+                      if (cn == null || cw != w || ch != h) { cw = w; ch = h; cn = bmp(w, h, false); ci = bmp(w, h, true); }
+                      c.drawBitmap(inset ? ci : cn, bd.left, bd.top, null);
+                  }
+                  void render(Canvas c, int w, int h, boolean ins) {
+                      Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                      RectF rc = new RectF(m, m, w - m, h - m);
+                      if (rc.width() <= 0 || rc.height() <= 0) return;
+                      float rr = Math.min(r, Math.min(rc.width(), rc.height()) / 2f);
+                      p.setStyle(Paint.Style.FILL);
+                      if (!ins) {
+                          p.setMaskFilter(new BlurMaskFilter(b, BlurMaskFilter.Blur.NORMAL));
+                          p.setColor(lo); c.save(); c.translate(d, d); c.drawRoundRect(rc, rr, rr, p); c.restore();
+                          p.setColor(hi); c.save(); c.translate(-d, -d); c.drawRoundRect(rc, rr, rr, p); c.restore();
+                          p.setMaskFilter(null); p.setColor(bg); c.drawRoundRect(rc, rr, rr, p);
+                      } else {
+                          p.setColor(bg);
+                          c.drawRoundRect(rc, rr, rr, p);
+                          Path clip = new Path(); clip.addRoundRect(rc, rr, rr, Path.Direction.CW);
+                          Path fr = new Path(); fr.setFillType(Path.FillType.EVEN_ODD);
+                          fr.addRect(new RectF(rc.left - b * 3, rc.top - b * 3, rc.right + b * 3, rc.bottom + b * 3), Path.Direction.CW);
+                          fr.addRoundRect(rc, rr, rr, Path.Direction.CW);
+                          c.save(); c.clipPath(clip);
+                          p.setMaskFilter(new BlurMaskFilter(b, BlurMaskFilter.Blur.NORMAL));
+                          p.setColor(lo); c.save(); c.translate(d, d); c.drawPath(fr, p); c.restore();
+                          p.setColor(hi); c.save(); c.translate(-d, -d); c.drawPath(fr, p); c.restore();
+                          c.restore();
+                      }
+                  }
+                  @Override public void setAlpha(int a) {}
+                  @Override public void setColorFilter(ColorFilter cf) {}
+                  @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+              }
+
+              NeoBg neo(View v, float rDp, float mDp, float dDp) {
+                  NeoBg n = new NeoBg(BG, HI, LO, dp(rDp), dp(mDp), dp(dDp));
+                  v.setBackground(n);
+                  return n;
+              }
+
+              void pressable(final View v, final NeoBg n) {
+                  v.setOnTouchListener((x, e) -> {
+                      int a = e.getAction();
+                      if (a == MotionEvent.ACTION_DOWN) {
+                          n.inset = true; n.invalidateSelf();
+                          v.animate().scaleX(.95f).scaleY(.95f).setStartDelay(0).setDuration(90).start();
+                      } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                          n.inset = false; n.invalidateSelf();
+                          v.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(120).start();
+                      }
+                      return false;
+                  });
+              }
+
+              TextView tv(String s, float size, int col) {
+                  TextView t = new TextView(this);
+                  t.setText(s); t.setTextSize(size); t.setTextColor(col);
+                  return t;
+              }
+
+              // ---------------------------------------------------------------- UI
+              void buildUI() {
+                  open = false;
+                  int[] t = TH[sp.getInt("theme", 0)];
+                  BG = t[0]; HI = t[1]; LO = t[2]; AC = t[3]; TX = t[5]; SUB = t[6];
+                  root = new FrameLayout(this);
+                  root.setBackgroundColor(BG);
+                  tl = new TimelineView(this);
+                  tl.speed = sp.getFloat("speed", 1f);
+                  tl.on = sp.getBoolean("tl", true);
+                  int tlc = sp.getInt("tlc", 0);
+                  tl.tc = tlc != 0 ? tlc : AC;
+                  int perf = sp.getInt("perf", 1);
+                  tl.fps = perf == 0 ? 20 : perf == 1 ? 30 : 60;
+                  tl.nBr = perf == 0 ? 12 : perf == 1 ? 26 : 36;
+                  tl.nAr = perf == 0 ? 8 : perf == 1 ? 14 : 20;
+                  File wf = new File(getFilesDir(), "wall.jpg");
+                  if (wf.exists()) tl.wall = BitmapFactory.decodeFile(wf.getPath());
+                  root.addView(tl, new FrameLayout.LayoutParams(-1, -1));
+                  buildHome();
+                  buildDrawer();
+                  setContentView(root);
+                  root.setOnApplyWindowInsetsListener((v, i) -> {
+                      home.setPadding(0, i.getSystemWindowInsetTop(), 0, i.getSystemWindowInsetBottom());
+                      drawer.setPadding(0, i.getSystemWindowInsetTop(), 0, i.getSystemWindowInsetBottom());
+                      return i;
+                  });
+                  root.requestApplyInsets();
+                  tick.run();
+              }
+
+              int dockW() { return (int) ((getResources().getDisplayMetrics().widthPixels - dp(40)) / 5.4f); }
+
+              void buildHome() {
+                  home = new LinearLayout(this);
+                  home.setOrientation(LinearLayout.VERTICAL);
+
+                  LinearLayout top = new LinearLayout(this);
+                  top.setGravity(Gravity.END);
+                  TextView gear = tv("\u2699", 20, AC);
+                  gear.setGravity(Gravity.CENTER);
+                  NeoBg gn = neo(gear, 30, 6, 4);
+                  pressable(gear, gn);
+                  gear.setOnClickListener(v -> settings());
+                  top.addView(gear, new LinearLayout.LayoutParams(dp(56), dp(56)));
+                  home.addView(top, new LinearLayout.LayoutParams(-1, -2));
+
+                  clockT = null;
+
+                  View spacer = new View(this);
+                  home.addView(spacer, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+                  TextView sb = tv("\uD83D\uDD0D  Search apps\u2026", 14, SUB);
+                  sb.setGravity(Gravity.CENTER_VERTICAL);
+                  sb.setPadding(dp(30), 0, dp(20), 0);
+                  NeoBg sn = neo(sb, 26, 8, 4);
+                  sn.inset = true;
+                  sb.setOnClickListener(v -> {
+                      openDrawer();
+                      hd.postDelayed(() -> {
+                          if (sr == null) return;
+                          sr.requestFocus();
+                          InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                          if (im != null) im.showSoftInput(sr, InputMethodManager.SHOW_IMPLICIT);
+                      }, 380);
+                  });
+                  LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(-1, dp(64));
+                  sbp.setMargins(dp(8), 0, dp(8), 0);
+                  home.addView(sb, sbp);
+
+                  TextView hint = tv("\u2303\nSWIPE UP", 10, SUB);
+                  hint.setGravity(Gravity.CENTER);
+                  hint.setLetterSpacing(.3f);
+                  hint.setPadding(0, dp(6), 0, dp(6));
+                  hint.setOnClickListener(v -> openDrawer());
+                  home.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+
+                  FrameLayout dw = new FrameLayout(this);
+                  neo(dw, 34, 8, 6);
+                  dw.setPadding(dp(14), dp(14), dp(14), dp(14));
+                  HorizontalScrollView hs = new HorizontalScrollView(this);
+                  hs.setHorizontalScrollBarEnabled(false);
+                  hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                  LinearLayout row = new LinearLayout(this);
+                  row.setPadding(dp(4), dp(2), dp(4), dp(2));
+                  List<String> dk = dock();
+                  for (int i = 0; i < dk.size(); i++) row.addView(dockItem(find(dk.get(i)), i));
+                  row.addView(allItem());
+                  hs.addView(row);
+                  dw.addView(hs);
+                  LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(-1, -2);
+                  dp2.setMargins(dp(6), 0, dp(6), dp(8));
+                  home.addView(dw, dp2);
+
+                  root.addView(home, new FrameLayout.LayoutParams(-1, -1));
+              }
+
+              View dockItem(final App a, final int slot) {
+                  int w = dockW();
+                  LinearLayout it = new LinearLayout(this);
+                  it.setOrientation(LinearLayout.VERTICAL);
+                  it.setGravity(Gravity.CENTER_HORIZONTAL);
+                  it.setLayoutParams(new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
+                  int bs = Math.min(w, dp(78));
+                  FrameLayout box = new FrameLayout(this);
+                  NeoBg n = neo(box, 20, 8, 5);
+                  int is = (int) ((bs - dp(16)) * .6f);
+                  ImageView iv = new ImageView(this);
+                  iv.setImageDrawable(icon(a));
+                  box.addView(iv, new FrameLayout.LayoutParams(is, is, Gravity.CENTER));
+                  it.addView(box, new LinearLayout.LayoutParams(bs, bs));
+                  TextView t = tv(label(a), 10, SUB);
+                  t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END); t.setGravity(Gravity.CENTER);
+                  it.addView(t, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
+                  it.setOnClickListener(v -> launch(a));
+                  it.setOnLongClickListener(v -> { menu(a, slot); return true; });
+                  pressable(it, n);
+                  return it;
+              }
+
+              View allItem() {
+                  int w = dockW();
+                  LinearLayout it = new LinearLayout(this);
+                  it.setOrientation(LinearLayout.VERTICAL);
+                  it.setGravity(Gravity.CENTER_HORIZONTAL);
+                  it.setLayoutParams(new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
+                  int bs = Math.min(w, dp(78));
+                  FrameLayout box = new FrameLayout(this);
+                  NeoBg n = neo(box, 20, 8, 5);
+                  int is = (int) ((bs - dp(16)) * .5f);
+                  View dots = new View(this) {
+                      @Override protected void onDraw(Canvas c) {
+                          Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); p.setColor(AC);
+                          float ww = getWidth(), hh = getHeight();
+                          for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
+                              c.drawCircle(ww * (.15f + .35f * i), hh * (.15f + .35f * j), dp(2.4f), p);
+                      }
+                  };
+                  box.addView(dots, new FrameLayout.LayoutParams(is, is, Gravity.CENTER));
+                  it.addView(box, new LinearLayout.LayoutParams(bs, bs));
+                  TextView t = tv("All apps", 10, SUB);
+                  t.setGravity(Gravity.CENTER);
+                  it.addView(t, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
+                  it.setOnClickListener(v -> openDrawer());
+                  pressable(it, n);
+                  return it;
+              }
+
+              class RailLayout extends LinearLayout {
+                  final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  RailLayout(Context c) { super(c); setOrientation(VERTICAL); }
+                  @Override protected void dispatchDraw(Canvas c) {
+                      p.setColor(AC); p.setStrokeWidth(dp(1)); p.setAlpha(150);
+                      float x = dp(10);
+                      c.drawLine(x, 0, x, getHeight(), p);
+                      for (int i = 0; i < getChildCount(); i++) {
+                          View v = getChildAt(i);
+                          float y = v.getTop() + v.getHeight() / 2f;
+                          p.setAlpha(150); c.drawLine(x, y, v.getLeft() + dp(8), y, p);
+                          p.setAlpha(255); c.drawCircle(x, y, dp(3), p);
+                      }
+                      super.dispatchDraw(c);
+                  }
+              }
+
+              View row(final App a, int i) {
+                  LinearLayout r = new LinearLayout(this);
+                  r.setOrientation(LinearLayout.HORIZONTAL);
+                  r.setGravity(Gravity.CENTER_VERTICAL);
+                  r.setPadding(dp(18), dp(8), dp(22), dp(8));
+                  NeoBg n = neo(r, 40, 8, 5);
+                  FrameLayout ib = new FrameLayout(this);
+                  neo(ib, 30, 4, 3);
+                  ImageView iv = new ImageView(this);
+                  iv.setImageDrawable(icon(a));
+                  ib.addView(iv, new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
+                  r.addView(ib, new LinearLayout.LayoutParams(dp(52), dp(52)));
+                  TextView t = tv(label(a), 15, TX);
+                  t.setTypeface(null, Typeface.BOLD); t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END);
+                  LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                  tp.leftMargin = dp(10);
+                  r.addView(t, tp);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(76));
+                  lp.leftMargin = dp(14) + Math.min(i, 14) * dp(3);
+                  lp.rightMargin = dp(26);
+                  lp.bottomMargin = -dp(6);
+                  r.setLayoutParams(lp);
+                  r.setOnClickListener(v -> launch(a));
+                  r.setOnLongClickListener(v -> { menu(a, -1); return true; });
+                  pressable(r, n);
+                  return r;
+              }
+
+              void buildDrawer() {
+                  drawer = new FrameLayout(this);
+                  drawer.setBackgroundColor((BG & 0x00FFFFFF) | 0xE6000000);
+                  drawer.setClickable(true);
+                  int lw = (int) (getResources().getDisplayMetrics().widthPixels * .38f);
+
+                  LinearLayout lp = new LinearLayout(this);
+                  lp.setOrientation(LinearLayout.VERTICAL);
+                  lp.setPadding(dp(22), dp(110), 0, 0);
+                  greet = tv("", 14, AC);
+                  greet.setTypeface(null, Typeface.BOLD);
+                  TextView nm = tv(sp.getString("name", "Loki"), 22, TX);
+                  nm.setTypeface(null, Typeface.BOLD);
+                  TextView chip = tv("\u25CF  TVA", 13, TX);
+                  chip.setPadding(dp(26), dp(16), dp(26), dp(16));
+                  NeoBg cn = neo(chip, 24, 8, 4);
+                  cn.inset = true;
+                  ring = new RingView(this);
+                  lp.addView(greet);
+                  lp.addView(nm);
+                  lp.addView(chip, new LinearLayout.LayoutParams(-2, -2));
+                  LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(dp(160), dp(160));
+                  rp.topMargin = dp(24);
+                  lp.addView(ring, rp);
+                  drawer.addView(lp, new FrameLayout.LayoutParams(lw, -1));
+
+                  listScroll = new ScrollView(this);
+                  listScroll.setVerticalScrollBarEnabled(false);
+                  listScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                  rail = new RailLayout(this);
+                  rail.setPadding(0, dp(112), dp(8), dp(80));
+                  listScroll.addView(rail, new FrameLayout.LayoutParams(-1, -2));
+                  FrameLayout.LayoutParams ll = new FrameLayout.LayoutParams(-1, -1);
+                  ll.leftMargin = lw;
+                  drawer.addView(listScroll, ll);
+
+                  sr = new EditText(this);
+                  sr.setHint("Search apps\u2026");
+                  sr.setHintTextColor(SUB); sr.setTextColor(TX); sr.setTextSize(14);
+                  sr.setSingleLine(true);
+                  sr.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+                  neo(sr, 26, 8, 4).inset = true;
+                  sr.setPadding(dp(28), 0, dp(20), 0);
+                  sr.addTextChangedListener(new TextWatcher() {
+                      @Override public void beforeTextChanged(CharSequence x, int a, int b, int c) {}
+                      @Override public void onTextChanged(CharSequence x, int a, int b, int c) {
+                          fillRows(x.toString().trim().toLowerCase());
+                          listScroll.scrollTo(0, 0);
+                      }
+                      @Override public void afterTextChanged(Editable e) {}
+                  });
+                  sr.setOnEditorActionListener((tv2, id, ev) -> { if (!shown.isEmpty()) launch(shown.get(0)); return true; });
+                  FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(-1, dp(64));
+                  sl.leftMargin = lw + dp(4); sl.rightMargin = dp(18); sl.topMargin = dp(40);
+                  drawer.addView(sr, sl);
+                  fillRows("");
+
+                  FrameLayout hw = new FrameLayout(this);
+                  View bar = new View(this);
+                  GradientDrawable gdw = new GradientDrawable();
+                  gdw.setColor(AC); gdw.setCornerRadius(dp(3));
+                  bar.setBackground(gdw);
+                  hw.addView(bar, new FrameLayout.LayoutParams(dp(54), dp(6), Gravity.CENTER));
+                  hw.setOnClickListener(v -> closeDrawer());
+                  FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(dp(110), dp(34), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                  hp.topMargin = dp(6);
+                  drawer.addView(hw, hp);
+
+                  drawer.setVisibility(View.INVISIBLE);
+                  drawer.setTranslationY(getResources().getDisplayMetrics().heightPixels);
+                  root.addView(drawer, new FrameLayout.LayoutParams(-1, -1));
+              }
+
+              void fillRows(String q) {
+                  rail.removeAllViews();
+                  shown.clear();
+                  int i = 0;
+                  for (App a : apps) {
+                      if (!q.isEmpty() && !label(a).toLowerCase().contains(q)) continue;
+                      shown.add(a);
+                      rail.addView(row(a, i++));
+                  }
+              }
+
+              void openDrawer() {
+                  if (open) return;
+                  open = true;
+                  drawer.animate().cancel();
+                  drawer.setVisibility(View.VISIBLE);
+                  drawer.animate().translationY(0).setDuration(380).setInterpolator(new DecelerateInterpolator(2f))
+                      .withEndAction(() -> { if (open && tl != null) tl.paused = true; }).start();
+                  listScroll.scrollTo(0, 0);
+                  ViewGroup rl = (ViewGroup) listScroll.getChildAt(0);
+                  for (int i = 0; i < rl.getChildCount(); i++) {
+                      View v = rl.getChildAt(i);
+                      v.setAlpha(0f); v.setTranslationX(dp(34));
+                      v.animate().alpha(1f).translationX(0).setStartDelay(Math.min(i, 14) * 35L + 120).setDuration(380).start();
+                  }
+              }
+
+              void closeDrawer() {
+                  if (!open) return;
+                  open = false;
+                  if (tl != null) tl.resume();
+                  sr.setText(""); sr.clearFocus();
+                  InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                  if (im != null) im.hideSoftInputFromWindow(drawer.getWindowToken(), 0);
+                  drawer.animate().cancel();
+                  drawer.animate().translationY(getResources().getDisplayMetrics().heightPixels).setDuration(300)
+                      .withEndAction(() -> drawer.setVisibility(View.INVISIBLE)).start();
+              }
+
+              final Runnable tick = new Runnable() {
+                  @Override public void run() {
+                      Calendar c = Calendar.getInstance();
+                      Date d = c.getTime();
+                      Locale L = Locale.getDefault();
+                      if (clockT != null) {
+                          clockT.setText(new SimpleDateFormat("HH:mm", L).format(d));
+                          clockD.setText(new SimpleDateFormat("EEEE, d MMM", L).format(d));
+                          int lv = -1;
+                          try { lv = ((BatteryManager) getSystemService(BATTERY_SERVICE)).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY); } catch (Exception e) { }
+                          clockB.setText(lv >= 0 ? "Battery " + lv + "%" : "");
+                      }
+                      int hr = c.get(Calendar.HOUR_OF_DAY);
+                      if (greet != null && ring != null) {
+                          greet.setText(hr < 12 ? "Gud Morning," : hr < 17 ? "Gud Afternoon," : "Gud Evening,");
+                          ring.set((hr * 60 + c.get(Calendar.MINUTE)) / 1440f, new SimpleDateFormat("dd-MM-yyyy", L).format(d),
+                              new SimpleDateFormat("hh:mm", L).format(d), new SimpleDateFormat("a", L).format(d));
+                      }
+                      hd.removeCallbacks(this);
+                      hd.postDelayed(this, 15000);
+                  }
+              };
+
+              // ---------------------------------------------------------------- customise (long press)
+              AlertDialog.Builder dlg() { return new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert); }
+
+              void ask(String title, String def, final Cb cb) {
+                  final EditText e = new EditText(this);
+                  e.setText(def); e.setSingleLine(true);
+                  dlg().setTitle(title).setView(e).setNegativeButton("Cancel", null)
+                      .setPositiveButton("OK", (d, w) -> { String s = e.getText().toString().trim(); if (!s.isEmpty()) cb.run(s); }).show();
+              }
+
+              void pickImage(int rq) {
+                  Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                  i.setType("image/*");
+                  startActivityForResult(i, rq);
+              }
+
+              void pick(final int slot) {
+                  String[] n = new String[apps.size()];
+                  for (int i = 0; i < n.length; i++) n[i] = label(apps.get(i));
+                  dlg().setTitle("Choose app").setItems(n, (d, w) -> {
+                      String np = apps.get(w).pkg;
+                      List<String> dk = dock();
+                      int j = dk.indexOf(np);
+                      if (j >= 0 && slot < dk.size()) dk.set(j, dk.get(slot));
+                      if (slot < dk.size()) dk.set(slot, np);
+                      saveDock(dk); buildUI();
+                  }).show();
+              }
+
+              void menu(final App a, final int slot) {
+                  final List<String> it = new ArrayList<>();
+                  if (slot >= 0) it.add("Replace app");
+                  it.add("Rename"); it.add("Change icon"); it.add("Reset name & icon");
+                  it.add(dock().contains(a.pkg) ? "Remove from dock" : "Add to dock");
+                  it.add("App info"); it.add("Uninstall");
+                  dlg().setTitle(label(a)).setItems(it.toArray(new String[0]), (d, w) -> {
+                      String s = it.get(w);
+                      if (s.equals("Replace app")) pick(slot);
+                      else if (s.equals("Rename")) ask("Rename", label(a), v -> { sp.edit().putString("l_" + a.pkg, v).apply(); buildUI(); });
+                      else if (s.equals("Change icon")) { pending = a.pkg; pickImage(RQ_ICON); }
+                      else if (s.startsWith("Reset")) { sp.edit().remove("l_" + a.pkg).apply(); new File(getFilesDir(), "i_" + a.pkg + ".png").delete(); buildUI(); }
+                      else if (s.equals("Remove from dock")) { List<String> k = dock(); k.remove(a.pkg); saveDock(k); buildUI(); }
+                      else if (s.equals("Add to dock")) { List<String> k = dock(); k.add(a.pkg); saveDock(k); buildUI(); }
+                      else if (s.equals("App info")) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)));
+                      else if (s.equals("Uninstall")) startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)));
+                  }).show();
+              }
+
+              void settings() {
+                  final String[] pn = {"Lite (20 fps)", "Balanced (30 fps)", "Ultra (60 fps)"};
+                  final String[] it = {"Name: " + sp.getString("name", "Loki"), "Theme: " + THN[sp.getInt("theme", 0)],
+                      "Timeline colour", "Performance: " + pn[sp.getInt("perf", 1)],
+                      "Timeline: " + (sp.getBoolean("tl", true) ? "ON" : "OFF"), "Timeline speed",
+                      "Set background photo", "Remove background photo", "Reset dock", "Reset everything"};
+                  dlg().setTitle("Launcher settings").setItems(it, (d, w) -> {
+                      switch (w) {
+                          case 0: ask("Your name", sp.getString("name", "Loki"), v -> { sp.edit().putString("name", v).apply(); buildUI(); }); break;
+                          case 1: dlg().setTitle("Theme").setSingleChoiceItems(THN, sp.getInt("theme", 0), (d2, w2) -> {
+                                  sp.edit().putInt("theme", w2).apply(); d2.dismiss(); buildUI(); }).show(); break;
+                          case 2: {
+                              final String[] cn = {"Match theme", "Loki green", "TVA orange", "Gold", "Blue", "Purple", "Pink", "Red", "White", "Custom (hex)..."};
+                              final int[] cv = {0, 0xFF3DFFA8, 0xFFFF9A3D, 0xFFFFD35C, 0xFF6EA8FF, 0xFFC46BFF, 0xFFFF4DA6, 0xFFFF3B3B, 0xFFFFFFFF, 0};
+                              dlg().setTitle("Timeline colour").setItems(cn, (d2, w2) -> {
+                                  if (w2 == cn.length - 1) {
+                                      ask("Hex colour, e.g. #00FFAA", "#", v -> {
+                                          try { sp.edit().putInt("tlc", Color.parseColor(v)).apply(); buildUI(); }
+                                          catch (Exception ex) { Toast.makeText(this, "Wrong colour code", Toast.LENGTH_SHORT).show(); }
+                                      });
+                                  } else { sp.edit().putInt("tlc", cv[w2]).apply(); buildUI(); }
+                              }).show();
+                              break;
+                          }
+                          case 3: dlg().setTitle("Performance").setSingleChoiceItems(pn, sp.getInt("perf", 1), (d2, w2) -> {
+                                  sp.edit().putInt("perf", w2).apply(); d2.dismiss(); buildUI(); }).show(); break;
+                          case 4: sp.edit().putBoolean("tl", !sp.getBoolean("tl", true)).apply(); buildUI(); break;
+                          case 5: dlg().setTitle("Speed").setItems(new String[]{"Slow", "Normal", "Fast"}, (d2, w2) -> {
+                                  sp.edit().putFloat("speed", new float[]{.5f, 1f, 1.8f}[w2]).apply(); buildUI(); }).show(); break;
+                          case 6: pickImage(RQ_WALL); break;
+                          case 7: new File(getFilesDir(), "wall.jpg").delete(); buildUI(); break;
+                          case 8: sp.edit().remove("dock").apply(); buildUI(); break;
+                          case 9:
+                              sp.edit().clear().apply();
+                              File[] fs = getFilesDir().listFiles();
+                              if (fs != null) for (File f : fs) f.delete();
+                              buildUI(); break;
+                      }
+                  }).show();
+              }
+
+              Bitmap decode(Uri u, int max) {
+                  try {
+                      InputStream in = getContentResolver().openInputStream(u);
+                      BitmapFactory.Options o = new BitmapFactory.Options();
+                      o.inJustDecodeBounds = true;
+                      BitmapFactory.decodeStream(in, null, o);
+                      in.close();
+                      int s = 1;
+                      while (o.outWidth / s > max * 2 || o.outHeight / s > max * 2) s *= 2;
+                      o = new BitmapFactory.Options();
+                      o.inSampleSize = s;
+                      in = getContentResolver().openInputStream(u);
+                      Bitmap b = BitmapFactory.decodeStream(in, null, o);
+                      in.close();
+                      return b;
+                  } catch (Exception e) { return null; }
+              }
+
+              @Override protected void onActivityResult(int rq, int rc, Intent data) {
+                  super.onActivityResult(rq, rc, data);
+                  if (rc != RESULT_OK || data == null || data.getData() == null) return;
+                  Uri u = data.getData();
+                  try {
+                      if (rq == RQ_ICON && pending != null) {
+                          Bitmap b = decode(u, 256);
+                          if (b != null) {
+                              int s = Math.min(b.getWidth(), b.getHeight());
+                              Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - s) / 2, (b.getHeight() - s) / 2, s, s);
+                              Bitmap o = Bitmap.createScaledBitmap(sq, 192, 192, true);
+                              FileOutputStream fo = new FileOutputStream(new File(getFilesDir(), "i_" + pending + ".png"));
+                              o.compress(Bitmap.CompressFormat.PNG, 100, fo);
+                              fo.close();
+                          }
+                      } else if (rq == RQ_WALL) {
+                          Bitmap b = decode(u, 1600);
+                          if (b != null) {
+                              FileOutputStream fo = new FileOutputStream(new File(getFilesDir(), "wall.jpg"));
+                              b.compress(Bitmap.CompressFormat.JPEG, 88, fo);
+                              fo.close();
+                          }
+                      }
+                  } catch (Exception e) { Toast.makeText(this, "Could not load image", Toast.LENGTH_SHORT).show(); }
+                  buildUI();
+              }
+
+              // ---------------------------------------------------------------- views
+              class RingView extends View {
+                  float prog; String d = "", t = "", ap = "";
+                  final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  RingView(Context c) { super(c); }
+                  void set(float pr, String dd, String tt, String aa) { prog = pr; d = dd; t = tt; ap = aa; invalidate(); }
+                  @Override protected void onDraw(Canvas c) {
+                      float cx = getWidth() / 2f, cy = getHeight() / 2f, R = Math.min(cx, cy) - dp(6);
+                      p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(6)); p.setColor(HI);
+                      c.drawCircle(cx, cy, R, p);
+                      p.setStrokeCap(Paint.Cap.ROUND); p.setColor(AC);
+                      c.drawArc(cx - R, cy - R, cx + R, cy + R, -90, 360 * prog, false, p);
+                      p.setStyle(Paint.Style.FILL); p.setColor(BG);
+                      c.drawCircle(cx, cy, R - dp(10), p);
+                      p.setTextAlign(Paint.Align.CENTER);
+                      p.setColor(AC); p.setTextSize(dp(11)); c.drawText(d, cx, cy - dp(24), p);
+                      p.setColor(TX); p.setTextSize(dp(30)); c.drawText(t, cx, cy + dp(10), p);
+                      p.setColor(AC); p.setTextSize(dp(12)); c.drawText(ap, cx, cy + dp(32), p);
+                  }
+              }
+
+              /** Loki time-line background: glowing green strands, dark tangled branches, fog, bokeh. */
+              class TimelineView extends View {
+                  final Paint pa = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final Random rnd = new Random();
+                  final Path path = new Path(), seg = new Path();
+                  final PathMeasure meas = new PathMeasure();
+                  float[][] br, ar, bk;
+                  float[] bo, bw;
+                  float f, speed = 1f;
+                  int tc = 0xFF3DFFA8, fps = 30, nBr = 26, nAr = 14;
+                  boolean paused;
+                  long last;
+                  boolean on = true;
+                  Bitmap wall;
+                  RadialGradient fog;
+
+                  TimelineView(Context c) { super(c); }
+                  void resume() { paused = false; invalidate(); }
+
+                  float[] newArc(int w, int h, boolean init) {
+                      float x0 = rnd.nextFloat() * w, y0 = rnd.nextFloat() * h, l = dp(80) + rnd.nextFloat() * dp(160);
+                      float a = rnd.nextFloat() * 6.28f, b = a + (rnd.nextFloat() - .5f) * 2.2f;
+                      return new float[]{x0, y0, x0 + (float) Math.cos(a) * l * .7f, y0 + (float) Math.sin(a) * l * .7f,
+                          x0 + (float) Math.cos(a) * l + (float) Math.cos(b) * l * .5f, y0 + (float) Math.sin(a) * l + (float) Math.sin(b) * l * .5f,
+                          init ? rnd.nextFloat() * 1.3f : 0f, .006f + rnd.nextFloat() * .012f, dp(1) + rnd.nextFloat() * dp(1.4f)};
+                  }
+
+                  void seed(int w, int h) {
+                      br = new float[nBr][]; bo = new float[nBr]; bw = new float[nBr];
+                      for (int i = 0; i < nBr; i++) {
+                          boolean top = rnd.nextBoolean();
+                          float x = rnd.nextFloat() * w, y = top ? -dp(20) : h + dp(20);
+                          float a = (top ? 1 : -1) * 1.5708f + (rnd.nextFloat() - .5f) * 1.5f;
+                          float[] p = new float[18];
+                          p[0] = x; p[1] = y;
+                          for (int k = 1; k < 9; k++) {
+                              a += (rnd.nextFloat() - .5f) * 1.4f;
+                              x += (float) Math.cos(a) * h / 7f; y += (float) Math.sin(a) * h / 7f;
+                              p[2 * k] = x; p[2 * k + 1] = y;
+                          }
+                          br[i] = p; bo[i] = rnd.nextFloat() * 6f; bw[i] = dp(1.5f) + rnd.nextFloat() * dp(7);
+                      }
+                      ar = new float[nAr][];
+                      for (int i = 0; i < nAr; i++) ar[i] = newArc(w, h, true);
+                      int nb = nBr > 16 ? 9 : 5;
+                      bk = new float[nb][];
+                      for (int i = 0; i < nb; i++)
+                          bk[i] = new float[]{rnd.nextFloat() * .55f, h * .4f + rnd.nextFloat() * h * .6f, dp(2) + rnd.nextFloat() * dp(5), rnd.nextFloat() * 6f};
+                  }
+
+                  @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+                      seed(w, h);
+                      fog = new RadialGradient(w / 2f, h * .42f, h * .6f, (tc & 0x00FFFFFF) | 0x55000000, 0, Shader.TileMode.CLAMP);
+                  }
+
+                  float bx(float[] p, int k, int i) { return p[2 * k] + (float) Math.sin(f * .013 + bo[i] + k) * dp(26); }
+                  float by(float[] p, int k, int i) { return p[2 * k + 1] + (float) Math.cos(f * .011 + bo[i] + k * 1.3) * dp(26); }
+
+                  @Override protected void onDraw(Canvas c) {
+                      int w = getWidth(), h = getHeight();
+                      long now = SystemClock.uptimeMillis();
+                      float dt = Math.min(50L, now - last) / 16f;
+                      last = now;
+                      f += dt * speed;
+                      c.drawColor(BG);
+                      if (wall != null) {
+                          float s = Math.max(w / (float) wall.getWidth(), h / (float) wall.getHeight());
+                          c.save(); c.translate(w / 2f, h / 2f); c.scale(s, s);
+                          c.drawBitmap(wall, -wall.getWidth() / 2f, -wall.getHeight() / 2f, null);
+                          c.restore();
+                          c.drawColor(0x99000000);
+                      }
+                      if (on && fog != null) {
+                          pa.setStyle(Paint.Style.FILL); pa.setShader(fog);
+                          pa.setAlpha((int) (200 + 55 * Math.sin(f * .02)));
+                          c.drawRect(0, 0, w, h, pa);
+                          pa.setShader(null);
+                      }
+                      if (on) {
+                          pa.setStyle(Paint.Style.STROKE); pa.setStrokeCap(Paint.Cap.ROUND);
+                          for (int i = 0; i < ar.length; i++) {
+                              float[] a = ar[i];
+                              a[6] += a[7] * dt * speed;
+                              if (a[6] > 1.35f) { ar[i] = newArc(w, h, false); continue; }
+                              path.reset(); path.moveTo(a[0], a[1]); path.quadTo(a[2], a[3], a[4], a[5]);
+                              meas.setPath(path, false);
+                              float len = meas.getLength();
+                              float t1 = Math.min(1f, a[6]), t0 = Math.max(0f, a[6] - .35f);
+                              seg.reset();
+                              meas.getSegment(t0 * len, t1 * len, seg, true);
+                              float al = (float) Math.sin(a[6] / 1.35f * Math.PI);
+                              pa.setColor(tc); pa.setAlpha((int) (60 * al)); pa.setStrokeWidth(a[8] * 4); c.drawPath(seg, pa);
+                              pa.setAlpha((int) (230 * al)); pa.setStrokeWidth(a[8]); c.drawPath(seg, pa);
+                          }
+                          pa.setStyle(Paint.Style.FILL);
+                          for (float[] b : bk) {
+                              b[1] -= .15f * dt * speed;
+                              if (b[1] < -10) b[1] = h + 10;
+                              float x = b[0] * w + (float) Math.sin(f * .01 + b[3]) * 8;
+                              pa.setColor(0xFFFFD98A);
+                              pa.setAlpha((int) (40 + 30 * Math.sin(f * .03 + b[3]))); c.drawCircle(x, b[1], b[2] * 2, pa);
+                              pa.setAlpha(150); c.drawCircle(x, b[1], b[2], pa);
+                          }
+                          pa.setStyle(Paint.Style.STROKE); pa.setColor(0xFF030A08); pa.setAlpha(250);
+                          for (int i = 0; i < br.length; i++) {
+                              float[] p = br[i];
+                              int n = p.length / 2;
+                              path.reset(); path.moveTo(bx(p, 0, i), by(p, 0, i));
+                              for (int k = 1; k < n - 1; k++) {
+                                  float cx = bx(p, k, i), cy = by(p, k, i), nx = bx(p, k + 1, i), ny = by(p, k + 1, i);
+                                  path.quadTo(cx, cy, (cx + nx) / 2, (cy + ny) / 2);
+                              }
+                              pa.setStrokeWidth(bw[i]);
+                              c.drawPath(path, pa);
+                          }
+                      }
+                      if (!paused) {
+                          if (fps >= 60) postInvalidateOnAnimation();
+                          else postInvalidateDelayed(Math.max(1L, 1000L / fps - (SystemClock.uptimeMillis() - now)));
+                      }
+                  }
+              }
+          }
+          HLEOF
+
+          cat > $P/app/ks.b64 <<'HLEOF'
+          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
+          NX8EFAuFThfN2/BJwdm5JsWv0CW19yGgAgInEA==
+          HLEOF
+          base64 -d $P/app/ks.b64 > $P/app/debug.keystore
+
+      - name: Build APK
+        working-directory: launcher
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK (Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Loki-apk
+          path: launcher/app/build/outputs/apk/debug/*.apk
+
+      - name: Publish APK (Releases)
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Loki build ${{ github.run_number }}
+          files: launcher/app/build/outputs/apk/debug/*.apk
